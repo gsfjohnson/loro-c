@@ -501,7 +501,8 @@ struct PreCommitCallback {
 
 /// Undo on-push listener (loro-cpp `OnPush`). Fires when an item is pushed onto the undo (or
 /// redo) stack; returns the [`UndoItemMeta`] to attach to it. `diff_event` is present only when
-/// the push came from a local edit.
+/// the push came from a local edit. For a local edit it runs before container and document
+/// subscribers, even ones registered earlier, so capture a selection to save before committing.
 struct OnPush {
     virtual ~OnPush() {}
     virtual UndoItemMeta on_push(const UndoOrRedo &undo_or_redo, const CounterSpan &span,
@@ -509,7 +510,8 @@ struct OnPush {
 };
 
 /// Undo on-pop listener (loro-cpp `OnPop`). Fires when an item is popped during undo/redo;
-/// receives the [`UndoItemMeta`] a prior `on_push` attached.
+/// receives the [`UndoItemMeta`] a prior `on_push` attached. Not called for the steps without
+/// effect that an undo/redo drops.
 struct OnPop {
     virtual ~OnPop() {}
     virtual void on_pop(const UndoOrRedo &undo_or_redo, const CounterSpan &span,
@@ -3910,9 +3912,11 @@ struct UndoManager {
     uint32_t redo_count() { return static_cast<uint32_t>(loro_undo_manager_redo_count(raw_)); }
     uint64_t peer() { return loro_undo_manager_peer(raw_); }
 
-    /// Undoes one recorded step and returns whether the document changed. A step that remote
-    /// edits turned into a no-op is consumed and returns false while earlier steps may remain,
-    /// so loop on can_undo(), not on the result. redo() behaves the same way.
+    /// Undoes the last recorded step that still has an effect and returns whether the document
+    /// changed. Steps that remote edits left with nothing to undo are dropped on the way, so one
+    /// call can remove several steps. A step loro cannot check in advance (such as a text style
+    /// mark) can still be consumed with a false result while earlier steps remain, so loop on
+    /// can_undo(), not on the result. redo() behaves the same way.
     bool undo() {
         bool applied = false;
         detail::check(loro_undo_manager_undo(raw_, &applied));

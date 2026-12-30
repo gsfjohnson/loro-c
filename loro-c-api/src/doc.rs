@@ -1111,8 +1111,17 @@ pub extern "C" fn loro_doc_has_container(
     })
 }
 
-/// Deletes all content from a root container and hides it from the document. Only affects root
-/// containers (those without a parent). `cid` is a container-id string.
+/// Deletes the visible content of a root container (one without a parent) and of every container
+/// nested in it, and hides the root in this document. `cid` is a container-id string.
+///
+/// The content is removed with ordinary deletion ops, so peers that import them see it removed
+/// too; hiding the root is local to this document. History keeps the original ops, so this does
+/// not redact content.
+///
+/// On error the document is unchanged. Returns `LORO_ERR_INVALID_ARG` for a container that is
+/// not a root or that holds a container of a type this version does not know,
+/// `LORO_ERR_NOT_FOUND` for a mergeable container the document does not have, and
+/// `LORO_ERR_OTHER` for other failures, such as a detached document without detached editing.
 #[no_mangle]
 pub extern "C" fn loro_doc_delete_root_container(
     doc: *const LoroDoc,
@@ -1125,8 +1134,10 @@ pub extern "C" fn loro_doc_delete_root_container(
             Some(c) => c,
             None => return LoroStatus::LORO_ERR_INVALID_ARG,
         };
-        doc.inner().delete_root_container(cid);
-        LoroStatus::LORO_OK
+        match doc.inner().try_delete_root_container(cid) {
+            Ok(()) => LoroStatus::LORO_OK,
+            Err(e) => record_loro_error(&e),
+        }
     })
 }
 

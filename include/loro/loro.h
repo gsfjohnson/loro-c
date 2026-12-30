@@ -2854,8 +2854,17 @@ enum LoroStatus loro_doc_set_hide_empty_root_containers(const struct LoroDoc *do
 bool loro_doc_has_container(const struct LoroDoc *doc, const char *cid, uintptr_t cid_len);
 
 /**
- * Deletes all content from a root container and hides it from the document. Only affects root
- * containers (those without a parent). `cid` is a container-id string.
+ * Deletes the visible content of a root container (one without a parent) and of every container
+ * nested in it, and hides the root in this document. `cid` is a container-id string.
+ *
+ * The content is removed with ordinary deletion ops, so peers that import them see it removed
+ * too; hiding the root is local to this document. History keeps the original ops, so this does
+ * not redact content.
+ *
+ * On error the document is unchanged. Returns `LORO_ERR_INVALID_ARG` for a container that is
+ * not a root or that holds a container of a type this version does not know,
+ * `LORO_ERR_NOT_FOUND` for a mergeable container the document does not have, and
+ * `LORO_ERR_OTHER` for other failures, such as a detached document without detached editing.
  */
 enum LoroStatus loro_doc_delete_root_container(const struct LoroDoc *doc,
                                                const char *cid,
@@ -3337,29 +3346,38 @@ struct LoroUndoManager *loro_undo_manager_new(const struct LoroDoc *doc);
 void loro_undo_manager_free(struct LoroUndoManager *um);
 
 /**
- * Undoes the last recorded step. Writes whether it changed the document into `*applied` (may
- * be null). `*applied` is `false` when the stack is empty, and also when the step had become a
- * no-op after remote edits: that step is consumed and earlier ones may remain, so use
+ * Undoes the last recorded step that still has an effect. Steps that remote edits left with
+ * nothing to undo are dropped on the way (without an on_pop call), so one call can remove
+ * several steps from the stack. Only this peer's changes that are still in effect are reverted;
+ * what a collaborator changed since is left as it is.
+ *
+ * Writes whether it changed the document into `*applied` (may be null). `*applied` is `false`
+ * when the stack is empty or held only steps without effect (it is empty afterwards). It is
+ * also `false` for a step that loro cannot check in advance, such as a text style mark, and
+ * that turns out to change nothing: that step is consumed and earlier ones may remain, so use
  * [`loro_undo_manager_can_undo`] rather than `*applied` to tell whether anything is left. On
  * error the document is unchanged.
  */
 enum LoroStatus loro_undo_manager_undo(struct LoroUndoManager *um, bool *applied);
 
 /**
- * Redoes the last undone step. Writes whether it changed the document into `*applied` (may be
- * null). As with [`loro_undo_manager_undo`], `*applied` is also `false` for a step that had
- * become a no-op; use [`loro_undo_manager_can_redo`] to tell whether anything is left. On error
- * the document is unchanged.
+ * Redoes the last undone step that still has an effect, dropping steps without one on the way
+ * as [`loro_undo_manager_undo`] does. Writes whether it changed the document into `*applied`
+ * (may be null), with the same meaning as there; use [`loro_undo_manager_can_redo`] to tell
+ * whether anything is left. On error the document is unchanged.
  */
 enum LoroStatus loro_undo_manager_redo(struct LoroUndoManager *um, bool *applied);
 
 /**
- * Returns whether there is anything to undo. Returns `false` on a null handle.
+ * Returns whether any step is on the undo stack. Remote edits may have left all of them without
+ * effect; the next [`loro_undo_manager_undo`] then drops them and reports no change. Returns
+ * `false` on a null handle.
  */
 bool loro_undo_manager_can_undo(const struct LoroUndoManager *um);
 
 /**
- * Returns whether there is anything to redo. Returns `false` on a null handle.
+ * Returns whether any step is on the redo stack, as [`loro_undo_manager_can_undo`] does for the
+ * undo stack. Returns `false` on a null handle.
  */
 bool loro_undo_manager_can_redo(const struct LoroUndoManager *um);
 
@@ -3478,13 +3496,19 @@ bool loro_undo_manager_is_paused(const struct LoroUndoManager *um);
 /**
  * Installs (or replaces) the on_push listener. The previous listener's `free_user_data`
  * runs when it is replaced.
+ *
+ * For a local edit the listener runs before the container and document subscribers, even ones
+ * registered earlier. To save a selection in the metadata, capture it before committing: a
+ * selection that a subscriber keeps up to date still holds the previous value here. If the
+ * listener edits the document, let it return before calling any undo manager of the document.
  */
 enum LoroStatus loro_undo_manager_set_on_push(struct LoroUndoManager *um,
                                               struct LoroUndoOnPush callback);
 
 /**
  * Installs (or replaces) the on_pop listener. The previous listener's `free_user_data`
- * runs when it is replaced.
+ * runs when it is replaced. It is called for the step an undo / redo performs, not for the
+ * steps without effect that the call drops.
  */
 enum LoroStatus loro_undo_manager_set_on_pop(struct LoroUndoManager *um,
                                              struct LoroUndoOnPop callback);

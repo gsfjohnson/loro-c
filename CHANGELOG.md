@@ -7,6 +7,47 @@ This project tracks the pinned upstream `loro` crate version with a fourth
 component for binding-level releases (e.g. `1.13.1.2` = the second `loro-c`
 release against `loro 1.13.1`).
 
+## [1.21.4.1] - 2026-12-30
+
+- **Upgrade: pinned `loro` crate `1.19.1` → `1.21.4`** (through 1.20.0 and
+  1.21.0 to 1.21.3). Many more malformed updates and snapshots are rejected with
+  an error instead of crashing or using very large amounts of memory. Importing
+  concurrent text edits is faster. No functions are added or removed, and
+  snapshots, updates and JSON updates are readable in both directions between
+  this version and loro-c 1.19.1.1.
+- **Changed: undo and redo skip steps without effect.** One call to
+  `loro_undo_manager_undo` / `loro_undo_manager_redo` (C++: `undo()` /
+  `redo()`) now drops the steps that remote edits left with nothing to do and
+  performs the first step that has an effect, so it can remove several steps
+  from the stack. `on_pop` is called only for the step performed. Before, each
+  such step took a call that returned `false`. Text style marks and a few other
+  steps cannot be checked in advance and are never skipped, so keep looping on
+  `can_undo` / `can_redo`.
+- **Changed: undo leaves collaborators' changes alone.** Undo and redo revert
+  only this peer's changes that are still in effect. They no longer overwrite a
+  map value, movable-list value, text style or tree move that another peer made
+  since.
+- **Changed: `on_push` runs before subscribers.** For a local edit the undo
+  manager's `on_push` listener now runs before container and document
+  subscribers, even ones registered first. An application that saves a selection
+  in `on_push` should capture it before committing.
+- **Changed: `loro_doc_delete_root_container` reports failures.** It returns
+  `LORO_ERR_INVALID_ARG` for a container that is not a root, and an error for a
+  detached document. Before, it returned `LORO_OK` and did nothing. On success
+  it now also deletes the content of the containers nested in the root.
+- **Changed: event delivery between threads.** `loro_doc_commit` can return
+  before its event is delivered when another thread is inside a callback of the
+  document. That thread then delivers the event, also to a subscriber that has
+  unsubscribed since.
+- **Fixed: a subscriber can use the document during an import.** Exporting,
+  editing or committing inside a subscriber called by `loro_doc_import` hung
+  forever.
+- **Fixed: JSONPath.** A deeply nested filter crashed the process and is now an
+  error. `match()` and `search()`, which loro does not implement, return an
+  error instead of panicking.
+
+[1.21.4.1]: https://github.com/gsfjohnson/loro-c/compare/v1.19.1.1...v1.21.4.1
+
 ## [1.19.1.1] - 2026-11-26
 
 - **Upgrade: pinned `loro` crate `1.17.1` → `1.19.1`** (through 1.18.0 and

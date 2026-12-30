@@ -157,9 +157,15 @@ fn um_mut<'a>(um: *mut LoroUndoManager) -> Option<&'a mut LoroUndoManager> {
     }
 }
 
-/// Undoes the last recorded step. Writes whether it changed the document into `*applied` (may
-/// be null). `*applied` is `false` when the stack is empty, and also when the step had become a
-/// no-op after remote edits: that step is consumed and earlier ones may remain, so use
+/// Undoes the last recorded step that still has an effect. Steps that remote edits left with
+/// nothing to undo are dropped on the way (without an on_pop call), so one call can remove
+/// several steps from the stack. Only this peer's changes that are still in effect are reverted;
+/// what a collaborator changed since is left as it is.
+///
+/// Writes whether it changed the document into `*applied` (may be null). `*applied` is `false`
+/// when the stack is empty or held only steps without effect (it is empty afterwards). It is
+/// also `false` for a step that loro cannot check in advance, such as a text style mark, and
+/// that turns out to change nothing: that step is consumed and earlier ones may remain, so use
 /// [`loro_undo_manager_can_undo`] rather than `*applied` to tell whether anything is left. On
 /// error the document is unchanged.
 #[no_mangle]
@@ -184,10 +190,10 @@ pub extern "C" fn loro_undo_manager_undo(
     })
 }
 
-/// Redoes the last undone step. Writes whether it changed the document into `*applied` (may be
-/// null). As with [`loro_undo_manager_undo`], `*applied` is also `false` for a step that had
-/// become a no-op; use [`loro_undo_manager_can_redo`] to tell whether anything is left. On error
-/// the document is unchanged.
+/// Redoes the last undone step that still has an effect, dropping steps without one on the way
+/// as [`loro_undo_manager_undo`] does. Writes whether it changed the document into `*applied`
+/// (may be null), with the same meaning as there; use [`loro_undo_manager_can_redo`] to tell
+/// whether anything is left. On error the document is unchanged.
 #[no_mangle]
 pub extern "C" fn loro_undo_manager_redo(
     um: *mut LoroUndoManager,
@@ -210,7 +216,9 @@ pub extern "C" fn loro_undo_manager_redo(
     })
 }
 
-/// Returns whether there is anything to undo. Returns `false` on a null handle.
+/// Returns whether any step is on the undo stack. Remote edits may have left all of them without
+/// effect; the next [`loro_undo_manager_undo`] then drops them and reports no change. Returns
+/// `false` on a null handle.
 #[no_mangle]
 pub extern "C" fn loro_undo_manager_can_undo(um: *const LoroUndoManager) -> bool {
     ffi_guard!(false, {
@@ -219,7 +227,8 @@ pub extern "C" fn loro_undo_manager_can_undo(um: *const LoroUndoManager) -> bool
     })
 }
 
-/// Returns whether there is anything to redo. Returns `false` on a null handle.
+/// Returns whether any step is on the redo stack, as [`loro_undo_manager_can_undo`] does for the
+/// undo stack. Returns `false` on a null handle.
 #[no_mangle]
 pub extern "C" fn loro_undo_manager_can_redo(um: *const LoroUndoManager) -> bool {
     ffi_guard!(false, {
@@ -504,6 +513,11 @@ pub extern "C" fn loro_undo_manager_is_paused(um: *const LoroUndoManager) -> boo
 
 /// Installs (or replaces) the on_push listener. The previous listener's `free_user_data`
 /// runs when it is replaced.
+///
+/// For a local edit the listener runs before the container and document subscribers, even ones
+/// registered earlier. To save a selection in the metadata, capture it before committing: a
+/// selection that a subscriber keeps up to date still holds the previous value here. If the
+/// listener edits the document, let it return before calling any undo manager of the document.
 #[no_mangle]
 pub extern "C" fn loro_undo_manager_set_on_push(
     um: *mut LoroUndoManager,
@@ -539,7 +553,8 @@ pub extern "C" fn loro_undo_manager_set_on_push(
 }
 
 /// Installs (or replaces) the on_pop listener. The previous listener's `free_user_data`
-/// runs when it is replaced.
+/// runs when it is replaced. It is called for the step an undo / redo performs, not for the
+/// steps without effect that the call drops.
 #[no_mangle]
 pub extern "C" fn loro_undo_manager_set_on_pop(
     um: *mut LoroUndoManager,

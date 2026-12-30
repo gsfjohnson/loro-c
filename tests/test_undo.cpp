@@ -84,42 +84,55 @@ bool run_pause() {
     return run_noop_steps();
 }
 
-// Since loro 1.17 each undo() consumes at most one step, and a step that remote edits turned
-// into a no-op returns false while earlier steps remain, mirroring loro's
-// consecutive_noops_consume_one_item_and_notify_once.
-bool run_noop_steps() {
-    auto doc = loro::LoroDoc::init();
-    doc->set_peer_id(1);
-    auto undo = loro::UndoManager::init(doc);
-    undo->set_merge_interval(0);
-    auto map = doc->get_map(root("map"));
-    map->insert("prior", i64_value(42));
-    doc->commit();
-    auto text = doc->get_text(root("text"));
-    text->insert(0, "a");
-    doc->commit();
-    text->insert(1, "b");
-    doc->commit();
+// Records "prior" in the map, then "a" and "b" in the text, each as its own undo step, and
+// imports another peer's deletion of "ab", so undoing either insert has nothing left to do.
+struct NoopSteps {
+    std::shared_ptr<loro::LoroDoc> doc = loro::LoroDoc::init();
+    std::shared_ptr<loro::UndoManager> undo;
+    std::shared_ptr<loro::LoroMap> map;
 
-    // Another peer deletes "ab", so undoing either insert has nothing left to do.
-    auto other = loro::LoroDoc::init();
-    other->import(doc->export_snapshot());
-    other->set_peer_id(2);
-    other->get_text(root("text"))->delete_(0, 2);
-    other->commit();
-    doc->import(other->export_updates(loro::VersionVector::init()));
-    if (undo->undo_count() != 3) return fail("expected three undo steps");
+    explicit NoopSteps(bool with_prior) {
+        doc->set_peer_id(1);
+        undo = loro::UndoManager::init(doc);
+        undo->set_merge_interval(0);
+        map = doc->get_map(root("map"));
+        if (with_prior) {
+            map->insert("prior", i64_value(42));
+            doc->commit();
+        }
+        auto text = doc->get_text(root("text"));
+        text->insert(0, "a");
+        doc->commit();
+        text->insert(1, "b");
+        doc->commit();
 
-    for (uint32_t remaining : {2u, 1u}) {
-        if (undo->undo()) return fail("undoing a no-op step should return false");
-        if (undo->undo_count() != remaining) return fail("undo consumed more than one step");
-        if (map->len() != 1) return fail("a no-op undo changed the map");
+        auto other = loro::LoroDoc::init();
+        other->import(doc->export_snapshot());
+        other->set_peer_id(2);
+        other->get_text(root("text"))->delete_(0, 2);
+        other->commit();
+        doc->import(other->export_updates(loro::VersionVector::init()));
     }
-    if (!undo->undo()) return fail("undo of 'prior' should change the doc");
-    if (map->len() != 0) return fail("undo of 'prior' did not remove it");
-    if (undo->can_undo()) return fail("all steps should be consumed");
-    if (!undo->redo()) return fail("redo of 'prior' should change the doc");
-    if (map->len() != 1) return fail("redo did not restore 'prior'");
+};
+
+// Since loro 1.20 one undo() drops the steps that remote edits left without effect and performs
+// the first one that has an effect; it returns false when there is none.
+bool run_noop_steps() {
+    NoopSteps steps(/*with_prior=*/true);
+    if (steps.undo->undo_count() != 3) return fail("expected three undo steps");
+    if (!steps.undo->undo()) return fail("undo should skip the no-op steps and undo 'prior'");
+    if (steps.map->len() != 0) return fail("undo of 'prior' did not remove it");
+    if (steps.undo->can_undo()) return fail("all steps should be consumed");
+    if (steps.undo->redo_count() != 1) return fail("skipped steps must not be redoable");
+    if (steps.undo->undo()) return fail("undo on an empty stack should return false");
+    if (!steps.undo->redo()) return fail("redo of 'prior' should change the doc");
+    if (steps.map->len() != 1) return fail("redo did not restore 'prior'");
+
+    NoopSteps only_noops(/*with_prior=*/false);
+    if (!only_noops.undo->can_undo()) return fail("can_undo should count no-op steps");
+    if (only_noops.undo->undo()) return fail("undo of only no-op steps should return false");
+    if (only_noops.undo->can_undo()) return fail("undo should have dropped the no-op steps");
+    if (only_noops.undo->can_redo()) return fail("dropped steps must not be redoable");
     return true;
 }
 

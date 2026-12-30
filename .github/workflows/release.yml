@@ -38,7 +38,7 @@ permissions:
 
 jobs:
   build:
-    name: ${{ matrix.os }}
+    name: ${{ matrix.os }} (${{ matrix.artifact }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
 
@@ -52,10 +52,17 @@ jobs:
             artifact: linux-x86_64
           - os: macos-15
             artifact: macos-arm64
-          # Intel (x86_64) macOS image — builds natively for x86_64-apple-darwin
-          # via the default Corrosion path, same steps as the arm64 job above.
-          - os: macos-15-intel
+            macos_arch: arm64
+          # Intel macOS, cross-built on the Apple Silicon image, which is much
+          # faster than macos-15-intel. The tests and the consumer still run:
+          # the image has Rosetta 2, which executes the x86_64 binaries.
+          # rust_target must be explicit, or Corrosion builds the arm64 host
+          # archive; arch_args makes the C/C++ tests and consumer match it.
+          - os: macos-15
             artifact: macos-x86_64
+            macos_arch: x86_64
+            rust_target: x86_64-apple-darwin
+            arch_args: -DCMAKE_OSX_ARCHITECTURES=x86_64
           # Native MSVC toolchain (default Corrosion path). ABI-incompatible
           # with the gnullvm artifact built by the build-windows-gnullvm job
           # below — consumers pick the one matching their compiler.
@@ -76,13 +83,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # `targets` is empty (host only) except for the cross-built Intel macOS row.
       - name: Install Rust (stable)
         uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust_target }}
 
+      # Both macOS rows run on the same image under the same job id, so `key`
+      # keeps their target/ caches from colliding.
       - name: Cache cargo build
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: loro-c-api
+          key: ${{ matrix.artifact }}
 
       # CMAKE_BUILD_TYPE drives single-config generators (Make/Ninja on
       # Linux/macOS); --config drives the multi-config Visual Studio generator
@@ -94,6 +107,8 @@ jobs:
           -DCMAKE_BUILD_TYPE=Release
           -DBUILD_TESTING=ON
           -DLORO_BUILD_EXAMPLES=ON
+          ${{ matrix.rust_target && format('-DRust_CARGO_TARGET={0}', matrix.rust_target) }}
+          ${{ matrix.arch_args }}
           -DCMAKE_INSTALL_PREFIX="${{ env.INSTALL_DIR }}"
 
       - name: Build
@@ -105,6 +120,14 @@ jobs:
       - name: Install
         run: cmake --install build --config Release
 
+      # Both macOS archives come from the same image, so check that each one is
+      # the architecture its file name says.
+      - name: Verify archive architecture (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          lipo -info "${INSTALL_DIR}/lib/libloro_c_api.a"
+          lipo -info "${INSTALL_DIR}/lib/libloro_c_api.a" | grep -q 'architecture: ${{ matrix.macos_arch }}$'
+
       # The only real test of transitive static linkage: build a downstream
       # project against the install tree via find_package(loro), then run it.
       # Catches a missing system lib in the per-platform lists baked into
@@ -113,6 +136,7 @@ jobs:
         run: >
           cmake -S tests/consumer -B build-consumer
           -DCMAKE_BUILD_TYPE=Release
+          ${{ matrix.arch_args }}
           -DCMAKE_PREFIX_PATH="${{ env.INSTALL_DIR }}" &&
           cmake --build build-consumer --config Release &&
           ctest --test-dir build-consumer -C Release --output-on-failure

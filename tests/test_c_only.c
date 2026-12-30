@@ -1699,6 +1699,46 @@ static void test_unreadable_history_c(void) {
     loro_doc_free(doc);
 }
 
+/* Deleting a root container removes its content; a failed delete is reported and changes nothing. */
+static void test_delete_root_container_c(void) {
+    LoroDoc* doc = loro_doc_new();
+    LoroMap* m = loro_doc_get_map(doc, "m", 1);
+    CHECK(loro_map_insert(m, "k", 1, "1", 1) == LORO_OK);
+    LoroContainer* detached = loro_container_new(LORO_CONTAINER_TEXT);
+    LoroContainer* nested = loro_map_insert_container(m, "t", 1, detached);
+    CHECK(nested != NULL);
+    CHECK(loro_doc_commit(doc) == LORO_OK);
+    LoroBytes root_id = {0};
+    LoroBytes nested_id = {0};
+    CHECK(loro_map_id(m, &root_id) == LORO_OK);
+    CHECK(loro_container_id(nested, &nested_id) == LORO_OK);
+
+    /* Only a root can be deleted. */
+    CHECK(loro_doc_delete_root_container(doc, (const char*)nested_id.data, nested_id.len) ==
+          LORO_ERR_INVALID_ARG);
+    CHECK(loro_map_len(m) == 2);
+
+    /* A detached document cannot be edited. */
+    CHECK(loro_doc_detach(doc) == LORO_OK);
+    CHECK(loro_doc_delete_root_container(doc, (const char*)root_id.data, root_id.len) ==
+          LORO_ERR_OTHER);
+    CHECK(loro_map_len(m) == 2);
+    CHECK(loro_doc_attach(doc) == LORO_OK);
+
+    CHECK(loro_doc_delete_root_container(doc, (const char*)root_id.data, root_id.len) == LORO_OK);
+    CHECK(loro_map_len(m) == 0);
+    LoroBytes json = {0};
+    CHECK(loro_doc_get_deep_value_json(doc, &json) == LORO_OK);
+    CHECK(bytes_eq(&json, "{}"));
+
+    loro_bytes_free(json);
+    loro_bytes_free(nested_id);
+    loro_bytes_free(root_id);
+    loro_container_free(nested);
+    loro_map_free(m);
+    loro_doc_free(doc);
+}
+
 int main(void) {
     CHECK(loro_version() != NULL);
     test_snapshot_round_trip();
@@ -1720,6 +1760,7 @@ int main(void) {
     test_text_update_c();
     test_decoded_value_cache_c();
     test_unreadable_history_c();
+    test_delete_root_container_c();
 
     if (failures == 0) {
         puts("test_c_only: OK");

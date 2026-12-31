@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(loro-c LANGUAGES C CXX VERSION 1.21.4.1)
+project(loro-c LANGUAGES C CXX VERSION 1.21.4.2)
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -44,6 +44,10 @@ else()
     include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/BuildRustStaticlib.cmake)
 endif()
 
+# For a macOS target, swaps in an archive that exports only `loro_*`; otherwise a no-op.
+set(_loro_archive_target loro_c_api)
+include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/PrelinkMacos.cmake)
+
 # ---------------------------------------------------------------------------
 # Header (re)generation — explicit, opt-in, NEVER part of a normal build.
 #
@@ -81,7 +85,7 @@ target_include_directories(loro INTERFACE
 # is wired by loroConfig.cmake (which recreates `loro_c_api-static`), because naming an
 # imported target inside $<INSTALL_INTERFACE> would make install(EXPORT) reject `loro` for
 # referencing a target outside its export set. See the install section below.
-target_link_libraries(loro INTERFACE $<BUILD_INTERFACE:loro_c_api>)
+target_link_libraries(loro INTERFACE $<BUILD_INTERFACE:${_loro_archive_target}>)
 
 # ---------------------------------------------------------------------------
 # Install / export — makes the library consumable via find_package(loro) and pkg-config.
@@ -128,7 +132,9 @@ endif()
 unset(_loro_sys)
 
 # (A) Install the Rust staticlib + the snippet that recreates it as `loro_c_api-static`.
-if(LORO_USE_CORROSION)
+# corrosion_install only knows cargo's own archive, so the prelinked macOS one takes the
+# manual rules on both build paths.
+if(LORO_USE_CORROSION AND NOT LORO_PRELINKED_ARCHIVE)
     # corrosion_install copies the archive to lib/ (cross-platform naming) and emits
     # ${CMAKE_BINARY_DIR}/corrosion/loro-corrosionCorrosion.cmake, which recreates the
     # archive as a relocatable STATIC IMPORTED target. (Corrosion's own install(EXPORT) is
@@ -138,8 +144,9 @@ if(LORO_USE_CORROSION)
     install(FILES ${CMAKE_BINARY_DIR}/corrosion/loro-corrosionCorrosion.cmake
             DESTINATION ${LORO_INSTALL_CMAKEDIR})
 else()
-    # Manual path: `_staticlib` is set by BuildRustStaticlib.cmake (included above, same
-    # scope). Install the prebuilt archive and a hand-written equivalent snippet.
+    # `_staticlib` is set by BuildRustStaticlib.cmake, or by PrelinkMacos.cmake for macOS
+    # (both included above, same scope). Install that archive and a hand-written equivalent
+    # snippet.
     install(FILES "${_staticlib}"
             DESTINATION ${CMAKE_INSTALL_LIBDIR}
             RENAME libloro_c_api.a)

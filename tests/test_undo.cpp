@@ -8,6 +8,7 @@ namespace {
 
 bool run_pause();
 bool run_noop_steps();
+bool run_many_list_undos();
 
 bool run() {
     auto doc = loro::LoroDoc::init();
@@ -133,6 +134,23 @@ bool run_noop_steps() {
     if (only_noops.undo->undo()) return fail("undo of only no-op steps should return false");
     if (only_noops.undo->can_undo()) return fail("undo should have dropped the no-op steps");
     if (only_noops.undo->can_redo()) return fail("dropped steps must not be redoable");
+    return run_many_list_undos();
+}
+
+// On macOS 12 (x86_64) this aborted in free() without loro-c-api/src/macos_alloc.rs. It takes many
+// documents: macOS's small-block allocator takes over after many allocations of one size.
+bool run_many_list_undos() {
+    for (int i = 0; i < 2000; ++i) {
+        auto doc = loro::LoroDoc::init();
+        auto list = doc->get_movable_list(root("list"));
+        for (uint32_t n = 0; n < 4; ++n) list->insert(n, i64_value(n));
+        doc->commit();
+        auto undo = loro::UndoManager::init(doc);
+        list->delete_(0, 3);
+        doc->commit();
+        if (!undo->undo()) return fail("undo of a list deletion returned false");
+        if (list->len() != 4) return fail("undo did not bring the list items back");
+    }
     return true;
 }
 

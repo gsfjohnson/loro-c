@@ -7,6 +7,21 @@ This project tracks the pinned upstream `loro` crate version with a fourth
 component for binding-level releases (e.g. `1.13.1.2` = the second `loro-c`
 release against `loro 1.13.1`).
 
+## [1.21.4.2] - 2026-12-30
+
+- **Fixed: undo aborted on macOS 12.** Since 1.21.4.1, undoing the deletion of
+  several movable-list items, among other steps, ended the process with "pointer
+  being freed was not allocated" (seen on x86_64). The macOS packages now clear a
+  small block's first word before they free it. macOS 15, 26 and 27 were not
+  affected. No functions are added or removed, and the pinned `loro` crate is the
+  same.
+- **Changed: the macOS archive exports only `loro_*`.** An app can now link loro-c
+  next to another Rust static library, in either order, even if that library has
+  its own allocator. Building loro-c for macOS now needs `llvm-objcopy`; the one
+  that comes with Rust is found automatically.
+
+[1.21.4.2]: https://github.com/gsfjohnson/loro-c/compare/v1.21.4.1...v1.21.4.2
+
 ## [1.21.4.1] - 2026-12-30
 
 - **Upgrade: pinned `loro` crate `1.19.1` → `1.21.4`** (through 1.20.0 and

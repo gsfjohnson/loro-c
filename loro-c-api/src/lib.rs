@@ -27,6 +27,8 @@ pub mod import_status;
 // The `loro` dependency unconditionally enables its `jsonpath` feature (see Cargo.toml),
 // so this module is always available.
 pub mod jsonpath;
+#[cfg(target_os = "macos")]
+mod macos_alloc;
 pub mod style;
 pub mod undo;
 pub mod value;

@@ -39,3 +39,42 @@ add_test(NAME test_c_only COMMAND loro_test_c_only)
 if(TARGET loro_cargo_build)
     add_dependencies(loro_test_c_only loro_cargo_build)
 endif()
+
+# macOS: loro-c has to link next to another Rust library, with either one first and whether
+# or not the other has its own allocator (see cmake/PrelinkMacos.cmake).
+if(LORO_PRELINKED_ARCHIVE)
+    add_test(NAME test_macos_exports COMMAND sh
+        ${CMAKE_CURRENT_SOURCE_DIR}/check_macos_exports.sh ${LORO_PRELINKED_ARCHIVE})
+
+    # Same rustc and target as loro-c: only then do the two libraries' symbols collide.
+    set(_second_target "${LORO_CARGO_TARGET}")
+    if(NOT _second_target)
+        set(_second_target "${Rust_CARGO_TARGET}")
+    endif()
+    foreach(_alloc default own)
+        set(_second "${CMAKE_CURRENT_BINARY_DIR}/libsecond_rust_${_alloc}.a")
+        add_custom_command(
+            OUTPUT "${_second}"
+            COMMAND ${LORO_RUSTC_COMMAND} --edition 2021 -O --crate-type staticlib
+                "$<$<BOOL:${_second_target}>:--target=${_second_target}>"
+                "$<$<STREQUAL:${_alloc},own>:--cfg=own_allocator>"
+                -o "${_second}" "${CMAKE_CURRENT_SOURCE_DIR}/second_rust.rs"
+            DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/second_rust.rs"
+            COMMAND_EXPAND_LISTS
+            VERBATIM
+        )
+        add_custom_target(second_rust_${_alloc} DEPENDS "${_second}")
+
+        # By path rather than through loro::loro, whose archive always comes last.
+        set(_link_loro_first "${LORO_PRELINKED_ARCHIVE}" "${_second}")
+        set(_link_loro_last "${_second}" "${LORO_PRELINKED_ARCHIVE}")
+        foreach(_order loro_first loro_last)
+            set(_t second_rust_${_alloc}_${_order})
+            add_executable(loro_test_${_t} test_second_rust.c)
+            target_include_directories(loro_test_${_t} PRIVATE ${PROJECT_SOURCE_DIR}/include)
+            target_link_libraries(loro_test_${_t} PRIVATE ${_link_${_order}})
+            add_dependencies(loro_test_${_t} loro_prelink second_rust_${_alloc})
+            add_test(NAME test_${_t} COMMAND loro_test_${_t})
+        endforeach()
+    endforeach()
+endif()

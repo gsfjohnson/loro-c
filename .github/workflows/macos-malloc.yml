@@ -1,0 +1,33 @@
+# Temporary: does undo in loro 1.21.4 abort on this macOS, as it does on macOS 12
+# (x86_64)? Runs only when the branch macos-malloc is pushed; never merge it.
+name: macos-malloc
+on:
+  push:
+    branches: [macos-malloc]
+permissions:
+  contents: read
+jobs:
+  probe:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [xcode-27, macos-26, macos-26-intel, macos-15, macos-15-intel]
+    steps:
+      - uses: actions/checkout@v4
+      # An abort is a result here, not a failure: run.sh records each exit code.
+      - name: Build
+        working-directory: macos-malloc
+        run: |
+          clang -O1 -Wall -o malloc-probe malloc-probe.c
+          cargo build --release
+      - name: Run
+        working-directory: macos-malloc
+        run: ./run.sh 2>&1 | tee result.txt
+      - name: Summary
+        if: always()
+        working-directory: macos-malloc
+        run: |
+          { echo '```'; cat result.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
